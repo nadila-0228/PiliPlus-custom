@@ -10,13 +10,13 @@
 4. 成功后在自己仓库的 **Releases** 下载 `PiliPlus_custom_upstream_<数字>_unsigned.hap`，用原来的签名工具签名安装，沿用原有的应用标识及签名身份。Actions 的 Artifacts 中也有同一文件；Release 还附带 `build-provenance.json` 及应用源码压缩包。
 5. 每 6 小时（UTC 分钟 23）检查一次新正式版。GitHub 的定时任务可能延迟；长期没有仓库活动时可能被停用，重新启用即可。检查动作并非即时推送订阅。
 
-若希望先测试补丁制作时对应的版本，在 `upstream_tag` 填 `2.1.6.2-ohos`；之后会从它开始补齐未完成的新正式版。填 tag 也可重建已经完成的版本，发布时会替换同名工具生成资产。不会删除无关资产。
+若希望先测试补丁制作时对应的版本，在 `upstream_tag` 填 `2.2.1-ohos-3`；之后会从它开始补齐未完成的新正式版。填 tag 也可重建已经完成的版本，发布时会替换同名工具生成资产。不会删除无关资产。
 
 ## 如何判断成功与失败
 
 - 上游来源固定为 `dev4harmony/PiliPlus`，完整分页读取 Releases，只处理已发布、非预发布版本。
 - 只有自己仓库**已发布**的 `custom-upstream-<上游 Release ID>` 且包含非空、上传完成的指定 unsigned HAP，才算成功。临时 artifact、草稿 Release、失败构建都不计成功。
-- 首次成功版本之前的历史不自动构建；之后逐个补齐。某一版本失败不阻止其他版本尝试，下次仍会重试遗漏版本。
+- 首次成功版本之前的历史不自动构建；之后逐个补齐。某一版本失败不阻止其他版本尝试，下次仍会重试遗漏版本，除非它被写进 `.github/blocked-releases.json`。已知无法应用的旧版本放在这个清单里，定时任务会跳过并打印 `Blocked upstream release`，不再每 6 小时失败一次；手动在 `upstream_tag` 指定该 tag 时仍会重试。
 - 不要删除或手动改名这些 Release、tag、HAP 文件：它们同时是更新记录。上游删除或重建 Release、移动同名 tag，属于需人工核对的异常；已经完成的 Release 不会因为上游偷偷移动 tag 而自动重建。
 - 每批最多 200 个版本，超出的下一次继续处理。单个工作流内串行构建，并发运行由同一个队列锁串行化。
 - 发布先创建草稿，上传 HAP 和构建来源后才转为正式发布；中途失败保留草稿等待重试。手动重建已成功版本在最后发布阶段会暂时将该 Release 转成草稿，上传失败时也需重试。
@@ -27,7 +27,7 @@
 
 脚本读取该版本 `.github/workflows/release.yml` 的 Harmony SDK、Java、Flutter OHOS 分支参数，并交叉校验 `ohos/build-profile.json5` 的目标 SDK。工作流执行本工具明确写出的构建步骤，不直接运行上游 YAML。当前适配的是 `ErBWs/setup-ohos`、Java 17/21、`CPF-Flutter/flutter_flutter` GitCode 仓库及标准 unsigned HAP 输出路径。版本号变化会读取新值；仓库地址、命令格式、SDK 格式或输出约定变化会停止，提示修改适配脚本。上游的可选图片压缩步骤没有复制，因此包大小可能与作者原包不同。
 
-构建前执行补丁回归测试 `flutter test test/custom_patch`，实际 HAP 构建使用 `--no-codesign` 生成未签名包。上一版刷新设置补丁已在用户仓库的 [运行 40164981188](https://github.com/nadila-0228/PiliPlus-custom/actions/runs/40164981188) 完成 24 项 Flutter 测试及完整 HAP 构建。新增快速起步补丁、部署到新仓库或适配新上游版本后，仍需核对对应 Actions 结果。工具链下载、依赖、CI 额度、网络以及上游改动均可能导致失败；设备上的签名安装和实际手感仍需验证。具体范围见 VALIDATION.md。
+构建前执行补丁回归测试 `flutter test test/custom_patch`，实际 HAP 构建使用 `--no-codesign` 生成未签名包。当前补丁已适配 `2.2.1-ohos-3`，本地 42 项 Flutter 测试通过；HAP 构建尚未在本轮 Actions 中跑过，首次请手动指定 `2.2.1-ohos-3` 验证。部署到新仓库或适配新上游版本后，仍需核对对应 Actions 结果。工具链下载、依赖、CI 额度、网络以及上游改动均可能导致失败；设备上的签名安装和实际手感仍需验证。具体范围见 VALIDATION.md。
 
 `build-provenance.json` 记录上游 tag、commit、每个补丁 SHA-256、补丁集 SHA-256、工具包 commit、实际 Flutter commit、SDK 参数及 HAP SHA-256。附带的源码包是应用补丁后的 Git HEAD；生成环境元数据、版本计数及包名归一化由公开的工具包脚本完成，这些生成后变动不在 Git archive 中。Flutter 的上游分支及依赖可能变化，这些信息用于追溯，不能保证未来完全逐字节复现。
 
