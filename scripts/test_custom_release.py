@@ -49,8 +49,9 @@ PROFILE = '{targetSdkVersion: "26.0.0"}'
 
 
 class SelectionTests(unittest.TestCase):
-    def ids(self, upstream_releases, custom_releases, tag=""):
-        return [item["id"] for item in release.select_releases(upstream_releases, custom_releases, tag)]
+    def ids(self, upstream_releases, custom_releases, tag="", blocked=()):
+        return [item["id"] for item in
+                release.select_releases(upstream_releases, custom_releases, tag, blocked)]
 
     def test_bootstrap_latest_stable_only(self):
         self.assertEqual(self.ids([upstream(1), upstream(2), upstream(3, prerelease=True),
@@ -82,12 +83,47 @@ class SelectionTests(unittest.TestCase):
     def test_no_new_releases(self):
         self.assertEqual(self.ids([upstream(1), upstream(2)], [completed(2)]), [])
 
+    def test_blocked_release_is_skipped_by_schedule(self):
+        # A release that can never build must not be retried every six hours.
+        self.assertEqual(
+            self.ids([upstream(1), upstream(2), upstream(3)], [completed(1)], blocked={2}),
+            [3])
+
+    def test_blocked_release_can_still_be_requested_explicitly(self):
+        # Manual workflow_dispatch with a tag is a deliberate retry.
+        self.assertEqual(
+            self.ids([upstream(1), upstream(2)], [completed(1)], "v2", blocked={2}),
+            [2])
+
+
     def test_missing_upstream_history_requires_explicit_choice(self):
         with self.assertRaises(RuntimeError):
             self.ids([upstream(3)], [completed(2)])
 
     def test_same_publish_time_uses_id_tiebreaker(self):
         self.assertEqual(self.ids([upstream(2, day=1), upstream(1, day=1)], [completed(1)]), [2])
+
+
+class BlockedListTests(unittest.TestCase):
+    def test_reads_ids_from_objects_and_plain_numbers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "blocked.json"
+            path.write_text('{"blocked": [{"id": 7, "tag": "v7"}, 9]}', encoding="utf-8")
+            with patch.object(release, "BLOCKED", path):
+                self.assertEqual(release.blocked_ids(), {7, 9})
+
+    def test_missing_file_means_nothing_is_blocked(self):
+        missing = Path(tempfile.gettempdir()) / "piliplus-custom-no-such-blocked-file.json"
+        with patch.object(release, "BLOCKED", missing):
+            self.assertEqual(release.blocked_ids(), set())
+
+    def test_rejects_non_integer_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "blocked.json"
+            path.write_text('{"blocked": [{"id": "7"}]}', encoding="utf-8")
+            with patch.object(release, "BLOCKED", path):
+                with self.assertRaises(RuntimeError):
+                    release.blocked_ids()
 
     def test_record_tag_requires_exact_numeric_shape(self):
         self.assertEqual(release.success_ids([completed(1, tag_name="custom-upstream-1/../../other")]), set())
