@@ -2,6 +2,12 @@
 
 平时只需要下载自动构建的 HAP。只有上游修改相邻代码、测试失败或更换构建方式时，才需要维护本工具包。
 
+## 失败版本隔离
+
+`.github/blocked-releases.json` 列出已知无法配合当前补丁的上游 Release ID。`plan` 阶段会跳过这些 ID，避免一个永远失败的版本被每 6 小时重试并持续发失败邮件；手动在 `upstream_tag` 填对应 tag 不受影响，可以单独重试。补丁适配好之后，删除对应条目即可恢复自动构建。JSON 只认上游 Release ID（数字），改 tag 名不会意外解封。
+
+上游发新版导致补丁冲突、且短期不打算跟进时，把该版本 id 填进清单，是比注释掉 `schedule` 更小的改动：新版本仍会自动尝试，旧版本不再刷屏。
+
 当前补丁顺序为 `0001-independent-refresh-settings.patch`（刷新高度与距离）→ `0002-quick-scroll-start.patch`（鸿蒙快速起步开关）。第二个补丁在第一个补丁之后制作，维护与重放时应保留这个顺序。
 
 ## 在新版本上修复冲突
@@ -65,13 +71,14 @@ git format-patch --full-index --no-signature -o ../replacement-patch TARGET_TAG.
 - `lib/utils/storage_key.dart`、`storage_pref.dart`：新增距离配置。
 - `lib/common/widgets/flutter/refresh_indicator.dart`：独立距离、显式阈值判断。
 - `lib/common/widgets/refresh_layout.dart`：高度变化后重新布局，保留 edgeOffset。
-- `lib/common/widgets/scroll_physics.dart`：鸿蒙快速起步开关与 Bouncing 二级起步门槛；`applyTo` 需保留自定义类型，关闭时返回上游门槛。
+- `lib/common/widgets/scroll_physics.dart`：鸿蒙快速起步开关；在 `ArkuiScrollPhysics` 上派生 `HarmonyArkuiScrollPhysics` 覆盖二级起步门槛，`applyTo` 需保留自定义类型与摩擦/回弹参数。
+- `lib/common/widgets/scroll_behavior.dart`：鸿蒙列表使用 `HarmonyArkuiScrollPhysics`（2.2.1 起上游已改用 `ArkuiScrollPhysics`，不要再退回 `BouncingScrollPhysics`）。
 - `lib/pages/setting/models/extra_settings.dart`、`lib/utils/storage_key.dart`、`storage_pref.dart`：快速起步开关入口、持久化及默认开启。
 - `test/custom_patch/`：功能回归测试。
 
 ## 自动化配置变化
 
-`scripts/custom_release.py` 的 `extract_toolchain` 读取每个目标版本的工具链参数。如果上游换仓库地址、SDK 配置格式、构建命令或 HAP 输出位置，应核对新版本工作流后修改对应适配逻辑，并补充 `scripts/test_custom_release.py` 的回归用例。
+`scripts/custom_release.py` 的 `extract_toolchain` 读取每个目标版本的工具链参数。如果上游换仓库地址、SDK 配置格式、构建命令或 HAP 输出位置，应核对新版本工作流后修改对应适配逻辑，并补充 `scripts/test_custom_release.py` 的回归用例。`blocked_ids` 与 `select_releases` 的隔离逻辑同样有单元测试，改筛选规则时一并补用例。
 
 保留已经过真实构建验证的工作流：本工具的 HAP 构建使用 `--no-codesign`，而解析器检查的是上游原始构建命令，两者不必逐字相同。不要用缺少该参数的早期工具包或本地旧快照覆盖当前工作流；也不要用 `continue-on-error` 跳过构建失败。
 
