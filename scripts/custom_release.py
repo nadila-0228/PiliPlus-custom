@@ -22,6 +22,7 @@ KIT = Path(__file__).resolve().parent.parent
 SOURCE = WORKSPACE / "source"
 STATE = WORKSPACE / "build-state.json"
 OUTPUT = WORKSPACE / "output"
+BLOCKED = KIT / ".github" / "blocked-releases.json"
 
 
 def fail(message):
@@ -97,7 +98,30 @@ def success_ids(custom_releases):
     return ids
 
 
-def select_releases(upstream, custom, requested_tag=""):
+def blocked_ids():
+    """Upstream releases known to be incompatible with the current patch set.
+
+    A failed build otherwise stays "unpublished" forever and is retried by every
+    scheduled run, which turns one incompatible upstream change into endless
+    failure notifications. Entries are upstream release IDs, so renaming a tag
+    cannot silently unblock one.
+    """
+    if not BLOCKED.is_file():
+        return set()
+    data = json.loads(BLOCKED.read_text(encoding="utf-8"))
+    entries = data.get("blocked", []) if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        fail("blocked-releases.json must contain a list of releases")
+    result = set()
+    for entry in entries:
+        value = entry.get("id") if isinstance(entry, dict) else entry
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            fail("blocked-releases.json contains an invalid release id")
+        result.add(value)
+    return result
+
+
+def select_releases(upstream, custom, requested_tag="", blocked=()):
     releases = sorted((r for r in upstream if valid_release(r)), key=release_key)
     if not releases:
         fail("No published stable upstream releases found")
@@ -105,6 +129,7 @@ def select_releases(upstream, custom, requested_tag=""):
         matches = [r for r in releases if r.get("tag_name") == requested_tag]
         if len(matches) != 1:
             fail("Requested tag must identify exactly one published stable upstream release")
+        # An explicit tag is a deliberate manual retry and ignores the block list.
         return matches
     completed = success_ids(custom)
     previous = [r for r in releases if r["id"] in completed]
@@ -113,7 +138,13 @@ def select_releases(upstream, custom, requested_tag=""):
     if not previous:
         fail("Completed release records exist but all corresponding upstream releases disappeared; choose an explicit tag")
     baseline = min(release_key(r) for r in previous)
-    return [r for r in releases if release_key(r) >= baseline and r["id"] not in completed]
+    selected = [r for r in releases
+                if release_key(r) >= baseline and r["id"] not in completed]
+    skipped = [r for r in selected if r["id"] in blocked]
+    for release in skipped:
+        print("Blocked upstream release:",
+              release["tag_name"], release["id"], "(see .github/blocked-releases.json)")
+    return [r for r in selected if r["id"] not in blocked]
 
 
 def output(name, value):
@@ -140,7 +171,8 @@ def plan():
     for release in custom:
         if re.fullmatch(r"custom-upstream-[1-9][0-9]*", release.get("tag_name", "")):
             release["assets"] = pages(f"/repos/{repo}/releases/{release['id']}/assets")
-    selected = select_releases(upstream, custom, os.environ.get("REQUESTED_TAG", ""))
+    selected = select_releases(upstream, custom, os.environ.get("REQUESTED_TAG", ""),
+                               blocked_ids())
     # GitHub matrices have a 256-job limit; the next schedule continues the backlog.
     selected = selected[:200]
     output("matrix", json.dumps({"release_id": [r["id"] for r in selected]}, separators=(",", ":")))
