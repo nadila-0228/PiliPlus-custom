@@ -1,20 +1,20 @@
-From 9c28e9912c69d196d629392ec0a2ef36c5db7510 Mon Sep 17 00:00:00 2001
+From c1fca37daf72e1db90019ec2288a86798f0b717c Mon Sep 17 00:00:00 2001
 From: Codex <codex@local.invalid>
 Date: Sun, 25 Oct 2026 12:18:06 +0800
-Subject: [PATCH] Allow independent refresh height and trigger distance
+Subject: [PATCH 1/2] Allow independent refresh height and trigger distance
 
 ---
  .../widgets/flutter/refresh_indicator.dart    |  26 +-
  lib/common/widgets/refresh_layout.dart        |  18 +-
  lib/models/common/refresh_settings.dart       |  42 +++
  lib/pages/setting/models/extra_settings.dart  |  29 +-
- .../widgets/refresh_settings_dialog.dart      | 116 ++++++++
+ .../widgets/refresh_settings_dialog.dart      | 116 +++++++
  lib/utils/storage_key.dart                    |   1 +
  lib/utils/storage_pref.dart                   |  12 +-
- test/custom_patch/refresh_indicator_test.dart | 269 ++++++++++++++++++
- .../refresh_settings_dialog_test.dart         | 156 ++++++++++
- test/custom_patch/refresh_settings_test.dart  | 100 +++++++
- 10 files changed, 741 insertions(+), 28 deletions(-)
+ test/custom_patch/refresh_indicator_test.dart | 284 ++++++++++++++++++
+ .../refresh_settings_dialog_test.dart         | 169 +++++++++++
+ test/custom_patch/refresh_settings_test.dart  | 100 ++++++
+ 10 files changed, 769 insertions(+), 28 deletions(-)
  create mode 100644 lib/models/common/refresh_settings.dart
  create mode 100644 lib/pages/setting/widgets/refresh_settings_dialog.dart
  create mode 100644 test/custom_patch/refresh_indicator_test.dart
@@ -22,19 +22,19 @@ Subject: [PATCH] Allow independent refresh height and trigger distance
  create mode 100644 test/custom_patch/refresh_settings_test.dart
 
 diff --git a/lib/common/widgets/flutter/refresh_indicator.dart b/lib/common/widgets/flutter/refresh_indicator.dart
-index d6be653673e13c5914c5ea9cfc4f1f557bde8c37..4713504fbe528bdb384c8ff5ac8057d178a1831b 100644
+index 066bf6b7da3f7be9cf199578ffad751d713dfb0b..efc8e9b6a40696460b0882d2dbc89e327977e5ee 100644
 --- a/lib/common/widgets/flutter/refresh_indicator.dart
 +++ b/lib/common/widgets/flutter/refresh_indicator.dart
 @@ -8,6 +8,7 @@ import 'package:PiliPlus/common/widgets/refresh_layout.dart';
  import 'package:PiliPlus/common/widgets/scroll_behavior.dart';
  import 'package:PiliPlus/common/widgets/scroll_physics.dart'
-     show BouncingScrollPhysicsExt;
+     show BouncingScrollPhysicsExt, ClampingBoundaryMixin;
 +import 'package:PiliPlus/models/common/refresh_settings.dart';
  import 'package:PiliPlus/utils/platform_utils.dart';
  import 'package:PiliPlus/utils/storage_pref.dart';
  import 'package:extended_nested_scroll_view/refresh.dart';
 @@ -15,7 +16,7 @@ import 'package:flutter/foundation.dart' show clampDouble;
- import 'package:flutter/material.dart' hide RefreshIndicator;
+ import 'package:material_ui/material_ui.dart' hide RefreshIndicator;
  import 'package:os_type/os_type.dart';
  
 -const kIndicatorSize = 49.0;
@@ -69,7 +69,7 @@ index d6be653673e13c5914c5ea9cfc4f1f557bde8c37..4713504fbe528bdb384c8ff5ac8057d1
  
  // When the scroll ends, the duration of the refresh indicator's animation
  // to the RefreshIndicator's displacement.
-@@ -340,7 +343,7 @@ class RefreshIndicatorState extends State<RefreshIndicator>
+@@ -342,7 +345,7 @@ class RefreshIndicatorState extends State<RefreshIndicator>
          _checkDragOffset();
  
          if (notification.dragDetails == null &&
@@ -78,7 +78,7 @@ index d6be653673e13c5914c5ea9cfc4f1f557bde8c37..4713504fbe528bdb384c8ff5ac8057d1
            // On iOS start the refresh when the Scrollable bounces back from the
            // overscroll (ScrollNotification indicating this don't have dragDetails
            // because the scroll activity is not directly triggered by a drag).
-@@ -355,7 +358,7 @@ class RefreshIndicatorState extends State<RefreshIndicator>
+@@ -357,7 +360,7 @@ class RefreshIndicatorState extends State<RefreshIndicator>
      } else if (notification is ScrollEndNotification) {
        switch (_status) {
          case RefreshIndicatorStatus.drag:
@@ -87,7 +87,7 @@ index d6be653673e13c5914c5ea9cfc4f1f557bde8c37..4713504fbe528bdb384c8ff5ac8057d1
              _show();
            } else {
              _dismiss(RefreshIndicatorStatus.canceled);
-@@ -396,7 +399,7 @@ class RefreshIndicatorState extends State<RefreshIndicator>
+@@ -398,7 +401,7 @@ class RefreshIndicatorState extends State<RefreshIndicator>
  
    void _checkDragOffset() {
      assert(_status == RefreshIndicatorStatus.drag);
@@ -96,7 +96,7 @@ index d6be653673e13c5914c5ea9cfc4f1f557bde8c37..4713504fbe528bdb384c8ff5ac8057d1
      _positionController.value = clampDouble(
        newValue,
        0.0,
-@@ -522,6 +525,7 @@ class RefreshIndicatorState extends State<RefreshIndicator>
+@@ -524,6 +527,7 @@ class RefreshIndicatorState extends State<RefreshIndicator>
  
      child = RefreshLayout(
        body: child,
@@ -223,35 +223,31 @@ index 0000000000000000000000000000000000000000..81c2c520fa1e503644c4a5f6505bdcf9
 +  }
 +}
 diff --git a/lib/pages/setting/models/extra_settings.dart b/lib/pages/setting/models/extra_settings.dart
-index 97f4ecbc3e15d4ca4d7fdbc5d7d78b22d22d233a..f898937fdcb8958330a3b758fb4057783e95adb0 100644
+index 17314d664285eefcef2208b24cd905d85185ffe0..8b869b77b65f2441b61b682357a2e5354037a057 100644
 --- a/lib/pages/setting/models/extra_settings.dart
 +++ b/lib/pages/setting/models/extra_settings.dart
-@@ -5,7 +5,7 @@ import 'package:PiliPlus/common/widgets/custom_icon.dart';
+@@ -3,17 +3,19 @@ import 'dart:io' show Platform, Directory;
+ import 'package:PiliPlus/common/widgets/custom_icon.dart';
  import 'package:PiliPlus/common/widgets/dialog/simple_dialog_option.dart';
- import 'package:PiliPlus/common/widgets/emote_tooltip.dart';
  import 'package:PiliPlus/common/widgets/flutter/refresh_indicator.dart'
 -    show RefreshIndicator, displacement, refreshDragExtent;
 +    show RefreshIndicator, displacement, refreshTriggerDistance;
  import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recognizer.dart'
      show deviceTouchSlop, touchSlopH;
  import 'package:PiliPlus/common/widgets/image_grid/image_grid_view.dart'
-@@ -17,6 +17,7 @@ import 'package:PiliPlus/http/loading_state.dart';
- import 'package:PiliPlus/models/common/audio_normalization.dart';
- import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
- import 'package:PiliPlus/models/common/member/tab_type.dart';
+     show ImageGridView, ImageModel;
+ import 'package:PiliPlus/http/fav.dart';
+ import 'package:PiliPlus/http/loading_state.dart';
 +import 'package:PiliPlus/models/common/refresh_settings.dart';
- import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
  import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
- import 'package:PiliPlus/models/common/super_resolution_type.dart';
-@@ -26,6 +27,7 @@ import 'package:PiliPlus/pages/common/slide/common_slide_page.dart';
+ import 'package:PiliPlus/pages/common/slide/common_slide_page.dart';
  import 'package:PiliPlus/pages/home/controller.dart';
- import 'package:PiliPlus/pages/main/controller.dart';
  import 'package:PiliPlus/pages/setting/models/model.dart';
 +import 'package:PiliPlus/pages/setting/widgets/refresh_settings_dialog.dart';
- import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
  import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
- import 'package:PiliPlus/pages/video/reply/widgets/reply_item_grpc.dart';
-@@ -255,7 +257,7 @@ List<SettingsModel> get extraSettings => [
+ import 'package:PiliPlus/services/download/download_service.dart';
+ import 'package:PiliPlus/utils/accounts.dart';
+@@ -105,7 +107,7 @@ List<SettingsModel> get extraSettings => [
      title: '刷新指示器高度',
      leading: const Icon(Icons.height),
      getSubtitle: () =>
@@ -260,7 +256,7 @@ index 97f4ecbc3e15d4ca4d7fdbc5d7d78b22d22d233a..f898937fdcb8958330a3b758fb405778
      onTap: _showRefreshDialog,
    ),
    const SwitchModel(
-@@ -956,23 +958,26 @@ Future<void> _showRefreshDialog(
+@@ -377,23 +379,26 @@ Future<void> _showRefreshDialog(
    BuildContext context,
    VoidCallback setState,
  ) async {
@@ -420,10 +416,10 @@ index 0000000000000000000000000000000000000000..1a2d5ae67367c894c27d3ff90d49367d
 +  }
 +}
 diff --git a/lib/utils/storage_key.dart b/lib/utils/storage_key.dart
-index 33c62a2b227cffb6f1cf77270de121fb8b276a53..562b887cb01f19f48d1293158a7578f96306ae89 100644
+index 4c3fd0175a9fe1fb4b9b2c27c5cdd3de460dec11..1452da2a4304fa2643d95fac8b1120a089128983 100644
 --- a/lib/utils/storage_key.dart
 +++ b/lib/utils/storage_key.dart
-@@ -107,6 +107,7 @@ abstract final class SettingBoxKey {
+@@ -111,6 +111,7 @@ abstract final class SettingBoxKey {
        savedRcmdTip = 'savedRcmdTip',
        openInBrowser = 'openInBrowser',
        refreshDisplacement = 'refreshDisplacement',
@@ -432,18 +428,18 @@ index 33c62a2b227cffb6f1cf77270de121fb8b276a53..562b887cb01f19f48d1293158a7578f9
        audioNormalization = 'audioNormalization',
        fallbackNormalization = 'fallbackNormalization',
 diff --git a/lib/utils/storage_pref.dart b/lib/utils/storage_pref.dart
-index 6be66e4d0d31d6157e23a1a45b46d118887de403..07fa78187dd076f8eff6725db225d37b86b08964 100644
+index 4b0a7e771909a45b22c11f3c152b80f762648252..a268af201ca865738622c309f677a028607e2fbf 100644
 --- a/lib/utils/storage_pref.dart
 +++ b/lib/utils/storage_pref.dart
-@@ -11,6 +11,7 @@ import 'package:PiliPlus/models/common/harmony/hds_material_level.dart';
- import 'package:PiliPlus/models/common/member/tab_type.dart';
+@@ -15,6 +15,7 @@ import 'package:PiliPlus/models/common/mine_tab_type.dart';
  import 'package:PiliPlus/models/common/msg/msg_unread_type.dart';
  import 'package:PiliPlus/models/common/nav_bar_config.dart';
+ import 'package:PiliPlus/models/common/rcmd_source.dart';
 +import 'package:PiliPlus/models/common/refresh_settings.dart';
  import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
  import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
  import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
-@@ -315,11 +316,16 @@ abstract final class Pref {
+@@ -333,11 +334,16 @@ abstract final class Pref {
    static double get blockLimit =>
        _setting.get(SettingBoxKey.blockLimit, defaultValue: 0.0);
  
@@ -465,10 +461,10 @@ index 6be66e4d0d31d6157e23a1a45b46d118887de403..07fa78187dd076f8eff6725db225d37b
      if (blockUserID == null || blockUserID.isEmpty) {
 diff --git a/test/custom_patch/refresh_indicator_test.dart b/test/custom_patch/refresh_indicator_test.dart
 new file mode 100644
-index 0000000000000000000000000000000000000000..d07995470176a5087d01c90802ee401691e7f10d
+index 0000000000000000000000000000000000000000..c6a0b46fe6395574904ec8bf79e09b6533e21ea4
 --- /dev/null
 +++ b/test/custom_patch/refresh_indicator_test.dart
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,284 @@
 +import 'dart:async';
 +import 'dart:io';
 +
@@ -693,6 +689,21 @@ index 0000000000000000000000000000000000000000..d07995470176a5087d01c90802ee4016
 +      ),
 +    );
 +    await tester.pump();
++    // 上游 2.2.1 起，_shouldStart 只认带拖动方向的越界/更新通知，
++    // ScrollStartNotification 不再进入 drag 状态。补一条会被 _shouldStart
++    // 直接消费（不累计位移）的启动通知，让后续 pull 正常计数。
++    dispatch(
++      OverscrollNotification(
++        metrics: _metrics,
++        context: context,
++        overscroll: -1,
++        dragDetails: DragUpdateDetails(
++          delta: const Offset(0, 1),
++          globalPosition: Offset.zero,
++        ),
++      ),
++    );
++    await tester.pump();
 +  }
 +
 +  Future<void> pull(WidgetTester tester, double distance) async {
@@ -740,14 +751,23 @@ index 0000000000000000000000000000000000000000..d07995470176a5087d01c90802ee4016
 +}
 diff --git a/test/custom_patch/refresh_settings_dialog_test.dart b/test/custom_patch/refresh_settings_dialog_test.dart
 new file mode 100644
-index 0000000000000000000000000000000000000000..ab7ddc452acac102ae02780cdff481a3a0ad97f4
+index 0000000000000000000000000000000000000000..3da557f23864dc8cd7c30e8134e007d825829d0e
 --- /dev/null
 +++ b/test/custom_patch/refresh_settings_dialog_test.dart
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,169 @@
 +import 'package:PiliPlus/models/common/refresh_settings.dart';
 +import 'package:PiliPlus/pages/setting/widgets/refresh_settings_dialog.dart';
 +import 'package:flutter/material.dart';
 +import 'package:flutter_test/flutter_test.dart';
++
++// material_ui 用同名但不是 flutter.Text 子类的 Text 实现，find.text() 匹配不到；
++// 这里按 runtimeType + data 匹配，两种实现都能命中。
++Finder findLabel(String text) => find.byWidgetPredicate(
++  (widget) =>
++      widget.runtimeType.toString() == 'Text' &&
++      (widget as dynamic).data == text,
++  skipOffstage: false,
++);
 +
 +void main() {
 +  testWidgets('saving only height keeps the migrated distance independent', (
@@ -776,7 +796,7 @@ index 0000000000000000000000000000000000000000..ab7ddc452acac102ae02780cdff481a3
 +    final fixture = await _DialogFixture.open(tester);
 +    await tester.enterText(fixture.heightField, '120');
 +    await tester.enterText(fixture.distanceField, '300');
-+    await tester.tap(find.text('取消'));
++    await tester.tap(findLabel('取消'));
 +    await tester.pumpAndSettle();
 +
 +    expect(fixture.resolved, isTrue);
@@ -791,7 +811,7 @@ index 0000000000000000000000000000000000000000..ab7ddc452acac102ae02780cdff481a3
 +        value: const RefreshSettings(displacement: 180, triggerDistance: 400),
 +        defaultDisplacement: 40,
 +      );
-+      await tester.tap(find.text('恢复默认'));
++      await tester.tap(findLabel('恢复默认'));
 +      await tester.pump();
 +
 +      expect(fixture.resolved, isFalse);
@@ -817,7 +837,7 @@ index 0000000000000000000000000000000000000000..ab7ddc452acac102ae02780cdff481a3
 +      await tester.enterText(fixture.heightField, invalid);
 +      await fixture.save(tester);
 +      expect(fixture.resolved, isFalse, reason: 'height: $invalid');
-+      expect(find.text('请输入 0～1000 之间的有效数字'), findsOneWidget);
++      expect(findLabel('请输入 0～1000 之间的有效数字'), findsOneWidget);
 +    }
 +
 +    await tester.enterText(fixture.heightField, '0');
@@ -834,7 +854,7 @@ index 0000000000000000000000000000000000000000..ab7ddc452acac102ae02780cdff481a3
 +      await tester.enterText(fixture.distanceField, invalid);
 +      await fixture.save(tester);
 +      expect(fixture.resolved, isFalse, reason: 'distance: $invalid');
-+      expect(find.text('请输入 1～5000 之间的有效数字'), findsOneWidget);
++      expect(findLabel('请输入 1～5000 之间的有效数字'), findsOneWidget);
 +    }
 +
 +    await tester.enterText(fixture.distanceField, '1');
@@ -857,8 +877,12 @@ index 0000000000000000000000000000000000000000..ab7ddc452acac102ae02780cdff481a3
 +  RefreshSettings? result;
 +  bool resolved = false;
 +
-+  Finder get heightField => find.byType(TextFormField).at(0);
-+  Finder get distanceField => find.byType(TextFormField).at(1);
++  // material_ui 把 TextFormField 做成了 flutter 版本的子类，byType 是精确匹配，
++  // 这里按类型谓词查找，两种实现都能命中。
++  Finder get heightField =>
++      find.byWidgetPredicate((widget) => widget is TextFormField).at(0);
++  Finder get distanceField =>
++      find.byWidgetPredicate((widget) => widget is TextFormField).at(1);
 +
 +  static Future<_DialogFixture> open(
 +    WidgetTester tester, {
@@ -896,7 +920,7 @@ index 0000000000000000000000000000000000000000..ab7ddc452acac102ae02780cdff481a3
 +  }
 +
 +  Future<void> save(WidgetTester tester) async {
-+    await tester.tap(find.text('确定'));
++    await tester.tap(findLabel('确定'));
 +    await tester.pumpAndSettle();
 +  }
 +}
